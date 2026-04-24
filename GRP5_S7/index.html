@@ -1,0 +1,495 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+  <title>G5 Sentinel Tower | Hospital Control Dashboard</title>
+  <!-- TailwindCSS + Google Fonts + Font Awesome -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400;14..32,500;14..32,600;14..32,700;14..32,800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
+  <!-- React & ReactDOM & Babel for JSX -->
+  <script src="https://cdn.jsdelivr.net/npm/react@18.2.0/umd/react.development.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/react-dom@18.2.0/umd/react-dom.development.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@babel/standalone/babel.min.js"></script>
+  <style>
+    * { font-family: 'Inter', sans-serif; }
+    /* heartbeat animation */
+    @keyframes heartbeat {
+      0% { transform: scale(0.95); opacity: 0.7; }
+      50% { transform: scale(1.1); opacity: 1; background-color: #22c55e; box-shadow: 0 0 0 3px rgba(34,197,94,0.4); }
+      100% { transform: scale(0.95); opacity: 0.7; }
+    }
+    .heartbeat-pulse {
+      animation: heartbeat 1.2s infinite ease-in-out;
+      display: inline-block;
+    }
+    /* blinking red alert animation */
+    @keyframes blinkRed {
+      0% { background-color: rgba(220, 38, 38, 0.1); border-color: #dc2626; box-shadow: 0 0 0 0 rgba(220,38,38,0.4); }
+      50% { background-color: rgba(220, 38, 38, 0.4); border-color: #ef4444; box-shadow: 0 0 0 8px rgba(220,38,38,0.2); }
+      100% { background-color: rgba(220, 38, 38, 0.1); border-color: #dc2626; box-shadow: 0 0 0 0 rgba(220,38,38,0); }
+    }
+    .blinking-critical {
+      animation: blinkRed 0.9s infinite;
+      transition: all 0.1s;
+    }
+    /* custom scroll */
+    .log-scroll::-webkit-scrollbar {
+      width: 4px;
+    }
+    .log-scroll::-webkit-scrollbar-track {
+      background: #1e293b;
+      border-radius: 10px;
+    }
+    .log-scroll::-webkit-scrollbar-thumb {
+      background: #475569;
+      border-radius: 10px;
+    }
+    .glass-card {
+      backdrop-filter: blur(2px);
+      background: rgba(255, 255, 255, 0.92);
+      border: 1px solid rgba(255,255,255,0.6);
+    }
+    body {
+      background: radial-gradient(circle at 10% 20%, rgba(10, 20, 35, 0.95), rgba(2, 8, 20, 0.98));
+    }
+  </style>
+</head>
+<body class="m-0 p-0 antialiased">
+
+<div id="root" class="min-h-screen"></div>
+
+<script type="text/babel">
+  // ------------------- HELPER: CSV PARSER (robust, handles basic quoted fields) -----------------
+  function parseCSV(csvText) {
+    const lines = csvText.split(/\r?\n/);
+    if (lines.length === 0) return [];
+    const headers = [];
+    const parseRow = (line) => {
+      const result = [];
+      let inQuote = false;
+      let current = '';
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (ch === '"') {
+          inQuote = !inQuote;
+        } else if (ch === ',' && !inQuote) {
+          result.push(current.trim());
+          current = '';
+        } else {
+          current += ch;
+        }
+      }
+      result.push(current.trim());
+      return result;
+    };
+    const firstRow = parseRow(lines[0]);
+    for (let i = 0; i < firstRow.length; i++) {
+      let raw = firstRow[i].replace(/^"|"$/g, '');
+      headers.push(raw);
+    }
+    const dataRows = [];
+    for (let i = 1; i < lines.length; i++) {
+      if (lines[i].trim() === '') continue;
+      const values = parseRow(lines[i]);
+      const obj = {};
+      for (let j = 0; j < headers.length; j++) {
+        let val = (j < values.length) ? values[j] : '';
+        val = val.replace(/^"|"$/g, '');
+        obj[headers[j]] = val;
+      }
+      dataRows.push(obj);
+    }
+    return { headers, rows: dataRows };
+  }
+
+  // Map column names to expected keys (flexible matching)
+  function mapRowToFields(row) {
+    const findKey = (possibleNames) => {
+      for (let name of possibleNames) {
+        for (let existing in row) {
+          if (existing.toLowerCase() === name.toLowerCase() || existing.includes(name)) {
+            return row[existing];
+          }
+        }
+      }
+      return null;
+    };
+    const lastUpdate = findKey(['LAST_UPDATE', 'Timestamp', 'timestamp']);
+    const globalStatus = findKey(['GLOBAL_STATUS', 'Global Status']);
+    const alertLevel = findKey(['ALERT_LEVEL', 'Alert Level']);
+    const g1Status = findKey(['G1 status', 'G1']);
+    const g3Status = findKey(['G3 status', 'G3']);
+    const kpiStatus = findKey(['KPI status', 'KPI']);
+    const failoverRaw = findKey(['FAILOVER', 'Failover']);
+    
+    let failoverBool = false;
+    if (failoverRaw !== null) {
+      const lower = String(failoverRaw).toLowerCase();
+      failoverBool = (lower === 'true' || lower === '1');
+    }
+    return {
+      LAST_UPDATE: lastUpdate || '',
+      GLOBAL_STATUS: (globalStatus || '').toUpperCase(),
+      ALERT_LEVEL: (alertLevel || '').toUpperCase(),
+      G1_STATUS: (g1Status || '').toUpperCase(),
+      G3_STATUS: (g3Status || '').toLowerCase(),
+      KPI_STATUS: (kpiStatus || '').toUpperCase(),
+      FAILOVER: failoverBool
+    };
+  }
+
+  // Helper to get status color class (bg/text)
+  const getStatusColor = (status, type) => {
+    // G1: ACTIVE=green, SLOW=orange, DOWN=red
+    if (type === 'g1') {
+      if (status === 'ACTIVE') return 'text-emerald-600 bg-emerald-100 border-emerald-200';
+      if (status === 'SLOW') return 'text-amber-600 bg-amber-100 border-amber-200';
+      if (status === 'DOWN') return 'text-red-700 bg-red-100 border-red-200';
+      return 'text-gray-600 bg-gray-100';
+    }
+    // G3: success=green, pending_payment=orange, failed=red
+    if (type === 'g3') {
+      if (status === 'success') return 'text-emerald-600 bg-emerald-100';
+      if (status === 'pending_payment') return 'text-orange-600 bg-orange-100';
+      if (status === 'failed') return 'text-red-700 bg-red-100';
+      return 'text-gray-600 bg-gray-100';
+    }
+    // KPI: OK=green, DELAY_INACCEPTABLE=orange
+    if (type === 'kpi') {
+      if (status === 'OK') return 'text-emerald-600 bg-emerald-100';
+      if (status === 'DELAY_INACCEPTABLE') return 'text-amber-600 bg-amber-100';
+      return 'text-gray-600 bg-gray-100';
+    }
+    return 'text-gray-700 bg-gray-100';
+  };
+
+  const getBadgeIcon = (status, type) => {
+    if (type === 'g1') {
+      if (status === 'ACTIVE') return <i className="fas fa-check-circle mr-1"></i>;
+      if (status === 'SLOW') return <i className="fas fa-exclamation-triangle mr-1"></i>;
+      if (status === 'DOWN') return <i className="fas fa-skull-crossbones mr-1"></i>;
+    }
+    if (type === 'g3') {
+      if (status === 'success') return <i className="fas fa-check-circle mr-1"></i>;
+      if (status === 'pending_payment') return <i className="fas fa-clock mr-1"></i>;
+      if (status === 'failed') return <i className="fas fa-times-circle mr-1"></i>;
+    }
+    if (type === 'kpi') {
+      if (status === 'OK') return <i className="fas fa-chart-line mr-1"></i>;
+      if (status === 'DELAY_INACCEPTABLE') return <i className="fas fa-hourglass-half mr-1"></i>;
+    }
+    return null;
+  };
+
+  // Main Dashboard Component
+  const Dashboard = () => {
+    const [latestData, setLatestData] = React.useState(null);
+    const [loading, setLoading] = React.useState(true);
+    const [error, setError] = React.useState(null);
+    const [activityLog, setActivityLog] = React.useState([]);
+    const [refreshTrigger, setRefreshTrigger] = React.useState(0);
+    
+    // Helper: fetch & process CSV
+    const fetchMonitoringData = async () => {
+      const CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vTQ44YBmw6q_57zZVjdHeLYa8gWSdyLu2uYxzc3tJtFnbbtTFAgPCgdx6SgXGgozMSGVXGHVka6qnQy/pub?gid=0&single=true&output=csv";
+      try {
+        const response = await fetch(CSV_URL, { cache: "no-store" });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const csvText = await response.text();
+        const { rows } = parseCSV(csvText);
+        if (!rows.length) throw new Error("No data rows found");
+        
+        // Map each row to our structure
+        const enrichedRows = rows.map(row => {
+          const mapped = mapRowToFields(row);
+          return {
+            ...mapped,
+            rawTimestamp: mapped.LAST_UPDATE,
+            timestampDate: mapped.LAST_UPDATE ? new Date(mapped.LAST_UPDATE) : new Date(0)
+          };
+        }).filter(r => r.GLOBAL_STATUS !== null && r.LAST_UPDATE); // require minimal valid
+        
+        if (enrichedRows.length === 0) throw new Error("Invalid CSV columns");
+        
+        // Sort by timestamp descending (latest first)
+        enrichedRows.sort((a, b) => (b.timestampDate || 0) - (a.timestampDate || 0));
+        const currentSnapshot = enrichedRows[0];
+        
+        // Build activity log entry
+        const logTime = new Date();
+        const timeStr = logTime.toLocaleTimeString([], { hour: '2-digit', minute:'2-digit', second:'2-digit' });
+        const globalIcon = currentSnapshot.GLOBAL_STATUS === 'ACTIVE' ? '🟢' : (currentSnapshot.GLOBAL_STATUS === 'SLOW' ? '🟠' : '🔴');
+        const failText = currentSnapshot.FAILOVER ? '⚠️ ON' : '✅ OFF';
+        const logSummary = `${timeStr} | ${globalIcon} GLOBAL:${currentSnapshot.GLOBAL_STATUS} | G1:${currentSnapshot.G1_STATUS} | G3:${currentSnapshot.G3_STATUS} | KPI:${currentSnapshot.KPI_STATUS} | Failover:${currentSnapshot.FAILOVER ? 'ON' : 'OFF'}`;
+        
+        setActivityLog(prev => {
+          const newLog = [{ id: Date.now(), text: logSummary, rawTime: logTime }, ...prev].slice(0, 5);
+          return newLog;
+        });
+        
+        setLatestData(currentSnapshot);
+        setError(null);
+      } catch (err) {
+        console.error(err);
+        setError("Failed to fetch monitoring data from Sentinel feed. Retrying...");
+      } finally {
+        setLoading(false);
+      }
+    };
+    
+    // initial fetch + auto refresh (every 8 seconds)
+    React.useEffect(() => {
+      fetchMonitoringData();
+      const interval = setInterval(() => {
+        fetchMonitoringData();
+        setRefreshTrigger(prev => prev + 1);
+      }, 8000); // real-time every 8 sec
+      return () => clearInterval(interval);
+    }, []);
+    
+    if (loading && !latestData) {
+      return (
+        <div className="flex items-center justify-center min-h-screen bg-slate-900">
+          <div className="text-center">
+            <i className="fas fa-heartbeat text-5xl text-emerald-400 heartbeat-pulse mb-4"></i>
+            <p className="text-slate-200 text-xl font-medium">Connecting to G5 Sentinel Tower...</p>
+            <p className="text-slate-400 text-sm mt-2">loading real-time telemetry</p>
+          </div>
+        </div>
+      );
+    }
+    
+    if (!latestData && error) {
+      return (
+        <div className="flex items-center justify-center min-h-screen bg-slate-900">
+          <div className="bg-red-900/30 p-8 rounded-2xl border border-red-500/50 text-center max-w-md">
+            <i className="fas fa-satellite-dish text-5xl text-red-400 mb-3"></i>
+            <h2 className="text-red-200 text-2xl font-bold">Data Link Interruption</h2>
+            <p className="text-red-100/80 mt-2">{error}</p>
+            <button onClick={() => fetchMonitoringData()} className="mt-4 bg-red-600 hover:bg-red-500 text-white px-6 py-2 rounded-xl transition">Retry Now</button>
+          </div>
+        </div>
+      );
+    }
+    
+    // extract variables
+    const globalStatus = latestData?.GLOBAL_STATUS || 'UNKNOWN';
+    const alertLevel = latestData?.ALERT_LEVEL || 'GREEN';
+    const g1 = latestData?.G1_STATUS || 'ACTIVE';
+    const g3 = latestData?.G3_STATUS || 'success';
+    const kpi = latestData?.KPI_STATUS || 'OK';
+    const failover = latestData?.FAILOVER || false;
+    const lastUpdateRaw = latestData?.LAST_UPDATE || 'Just now';
+    
+    // Helper for banner & critical statuses
+    const isGlobalDown = globalStatus === 'DOWN';
+    const isGlobalSlow = globalStatus === 'SLOW';
+    const isGlobalActive = globalStatus === 'ACTIVE';
+    const isRedCritical = globalStatus === 'DOWN' || alertLevel === 'RED' || failover === true || g1 === 'DOWN' || g3 === 'failed';
+    
+    // global big status circle color
+    const globalCircleColor = globalStatus === 'ACTIVE' ? 'bg-emerald-500' : (globalStatus === 'SLOW' ? 'bg-amber-500' : 'bg-red-600');
+    const globalGlow = isGlobalDown ? 'shadow-red-500/50 shadow-2xl' : (isGlobalSlow ? 'shadow-amber-400/40 shadow-xl' : 'shadow-emerald-500/30 shadow-lg');
+    
+    return (
+      <div className="min-h-screen relative">
+        {/* FULLSCREEN BANNER FOR DOWN */}
+        {isGlobalDown && (
+          <div className="fixed top-0 left-0 w-full z-50 bg-red-700 text-white py-4 px-4 shadow-2xl animate-pulse flex items-center justify-between flex-wrap gap-3 border-b-4 border-red-300">
+            <div className="flex items-center gap-3">
+              <i className="fas fa-broadcast-tower text-3xl animate-bounce"></i>
+              <span className="font-extrabold text-xl tracking-wider">⚠️ CRITICAL ALERT: GLOBAL SYSTEM DOWN ⚠️</span>
+            </div>
+            <div className="bg-red-900/70 px-3 py-1 rounded-full text-sm"><i className="fas fa-clock mr-1"></i> Immediate intervention required</div>
+          </div>
+        )}
+        {/* ORANGE warning strip (GLOBAL SLOW) */}
+        {isGlobalSlow && !isGlobalDown && (
+          <div className="fixed top-0 left-0 w-full z-40 bg-amber-600 text-amber-50 py-2.5 px-4 shadow-lg flex items-center justify-center gap-2">
+            <i className="fas fa-exclamation-triangle"></i>
+            <span className="font-semibold">⚠️ SYSTEM PERFORMANCE DEGRADED | GLOBAL_STATUS = SLOW</span>
+            <i className="fas fa-tachometer-alt"></i>
+          </div>
+        )}
+        {/* Green header if active and not down/slow */}
+        {isGlobalActive && !isGlobalDown && !isGlobalSlow && (
+          <div className="fixed top-0 left-0 w-full z-40 bg-emerald-700/90 backdrop-blur-sm text-white py-2 px-4 shadow-md flex items-center justify-between">
+            <div className="flex items-center gap-2"><i className="fas fa-shield-alt"></i><span className="font-medium">SYSTEM ACTIVE | All sectors nominal</span></div>
+            <div className="text-xs opacity-80"><i className="far fa-check-circle"></i> Sentinel G5 online</div>
+          </div>
+        )}
+        
+        {/* main dashboard content with padding top for fixed banners */}
+        <div className={`pt-16 px-4 md:px-8 pb-12 transition-all ${isGlobalDown ? 'pt-24' : (isGlobalSlow || isGlobalActive ? 'pt-20' : 'pt-12')}`}>
+          <div className="max-w-7xl mx-auto">
+            {/* header with heartbeat */}
+            <div className="flex flex-wrap justify-between items-center mb-8 border-b border-white/10 pb-4">
+              <div>
+                <h1 className="text-3xl md:text-4xl font-bold text-white tracking-tight flex items-center gap-3">
+                  <i className="fas fa-hospital-user text-cyan-400"></i>
+                  G5 SENTINEL TOWER 
+                  <span className="text-sm bg-slate-800/60 px-3 py-1 rounded-full text-slate-300 font-mono">HOSPITAL COMMAND</span>
+                </h1>
+                <p className="text-slate-400 text-sm mt-1">Real-time integration | Critical infrastructure monitoring</p>
+              </div>
+              <div className="flex items-center gap-2 bg-slate-800/50 px-4 py-2 rounded-2xl backdrop-blur-sm">
+                <div className="relative">
+                  <div className="w-3 h-3 rounded-full bg-emerald-500 heartbeat-pulse"></div>
+                </div>
+                <span className="text-slate-200 text-sm font-mono tracking-wide">HEARTBEAT ACTIVE</span>
+                <i className="fas fa-sync-alt text-slate-400 text-xs ml-2" title="Auto-refresh 8s"></i>
+                <span className="text-slate-500 text-xs">{refreshTrigger > 0 ? `#${refreshTrigger}` : ''}</span>
+              </div>
+            </div>
+            
+            {/* GLOBAL CENTER INDICATOR (big cylinder) */}
+            <div className="flex justify-center mb-12">
+              <div className={`relative w-56 h-56 rounded-full flex flex-col items-center justify-center shadow-2xl transition-all duration-300 ${globalCircleColor} ${globalGlow} ${isRedCritical && !isGlobalDown ? 'blinking-critical' : ''}`}>
+                <i className={`fas ${globalStatus === 'ACTIVE' ? 'fa-check-circle' : (globalStatus === 'SLOW' ? 'fa-exclamation-circle' : 'fa-radar')} text-5xl text-white drop-shadow-lg mb-2`}></i>
+                <span className="text-white font-black text-3xl tracking-wider">{globalStatus}</span>
+                <span className="text-white/80 text-xs mt-2 bg-black/30 px-3 py-0.5 rounded-full">{alertLevel} ALERT</span>
+              </div>
+            </div>
+            
+            {/* Cards Grid: G1, G3, KPI, failover */}
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-10">
+              {/* G1 Card */}
+              <div className="glass-card rounded-2xl shadow-xl p-5 border-l-8 transition-all hover:scale-[1.01] duration-200" style={{ borderLeftColor: g1 === 'ACTIVE' ? '#10b981' : (g1 === 'SLOW' ? '#f59e0b' : '#ef4444') }}>
+                <div className="flex justify-between items-start">
+                  <div>
+                    <p className="text-slate-500 text-sm uppercase tracking-wider font-semibold">GATEWAY G1</p>
+                    <p className="text-2xl font-bold text-slate-800 mt-1 flex items-center gap-1">{getBadgeIcon(g1, 'g1')} {g1}</p>
+                  </div>
+                  <i className="fas fa-microchip text-3xl text-slate-400"></i>
+                </div>
+                <div className="mt-3">
+                  <span className={`inline-flex items-center px-3 py-1 rounded-full text-sm font-medium ${getStatusColor(g1, 'g1')}`}>
+                    {g1 === 'ACTIVE' ? 'Operational' : (g1 === 'SLOW' ? 'Degraded latency' : 'Offline')}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-400 mt-3">Core integration channel</p>
+              </div>
+              
+              {/* G3 Card */}
+              <div className="glass-card rounded-2xl shadow-xl p-5 border-l-8" style={{ borderLeftColor: g3 === 'success' ? '#10b981' : (g3 === 'pending_payment' ? '#f97316' : '#dc2626') }}>
+                <div className="flex justify-between items-start">
+                  <div>
+                    <p className="text-slate-500 text-sm uppercase tracking-wider font-semibold">PAYMENT GATEWAY G3</p>
+                    <p className="text-2xl font-bold text-slate-800 mt-1 flex items-center gap-1">{getBadgeIcon(g3, 'g3')} {g3 === 'pending_payment' ? 'PENDING' : (g3 === 'success' ? 'SUCCESS' : 'FAILED')}</p>
+                  </div>
+                  <i className="fas fa-credit-card text-3xl text-slate-400"></i>
+                </div>
+                <div className="mt-3">
+                  <span className={`inline-flex items-center px-3 py-1 rounded-full text-sm font-medium ${getStatusColor(g3, 'g3')}`}>
+                    {g3 === 'success' ? 'Transactions flowing' : (g3 === 'pending_payment' ? 'Awaiting settlement' : 'Critical failure')}
+                  </span>
+                </div>
+              </div>
+              
+              {/* KPI Card */}
+              <div className="glass-card rounded-2xl shadow-xl p-5 border-l-8" style={{ borderLeftColor: kpi === 'OK' ? '#10b981' : '#f97316' }}>
+                <div className="flex justify-between items-start">
+                  <div>
+                    <p className="text-slate-500 text-sm uppercase tracking-wider font-semibold">PERFORMANCE KPI</p>
+                    <p className="text-2xl font-bold text-slate-800 mt-1 flex items-center gap-1">{getBadgeIcon(kpi, 'kpi')} {kpi}</p>
+                  </div>
+                  <i className="fas fa-chart-simple text-3xl text-slate-400"></i>
+                </div>
+                <div className="mt-3">
+                  <span className={`inline-flex items-center px-3 py-1 rounded-full text-sm font-medium ${getStatusColor(kpi, 'kpi')}`}>
+                    {kpi === 'OK' ? 'Within SLA' : 'Unacceptable delay'}
+                  </span>
+                </div>
+              </div>
+              
+              {/* FAILOVER indicator card */}
+              <div className={`glass-card rounded-2xl shadow-xl p-5 border-l-8 transition-all ${failover ? 'border-red-500 bg-red-50/80' : 'border-slate-300'}`}>
+                <div className="flex justify-between items-start">
+                  <div>
+                    <p className="text-slate-500 text-sm uppercase tracking-wider font-semibold">FAILOVER SYSTEM</p>
+                    <p className={`text-3xl font-bold mt-1 flex items-center gap-2 ${failover ? 'text-red-700' : 'text-slate-600'}`}>
+                      {failover ? <i className="fas fa-exclamation-triangle text-red-600"></i> : <i className="fas fa-shield-alt text-emerald-600"></i>}
+                      {failover ? 'ON' : 'OFF'}
+                    </p>
+                  </div>
+                  <i className={`fas fa-server text-3xl ${failover ? 'text-red-500' : 'text-slate-400'}`}></i>
+                </div>
+                <p className="text-xs mt-2 font-medium">{failover ? 'Disaster recovery active • manual reset needed' : 'Primary path online • redundancy standby'}</p>
+              </div>
+            </div>
+            
+            {/* Last update + meta row */}
+            <div className="flex flex-wrap justify-between items-center mb-8 bg-slate-800/40 rounded-2xl p-4 backdrop-blur-sm">
+              <div className="flex items-center gap-2 text-slate-300">
+                <i className="far fa-clock"></i>
+                <span className="text-sm font-medium">LAST TELEMETRY:</span>
+                <span className="font-mono text-cyan-300">{lastUpdateRaw}</span>
+              </div>
+              <div className="flex gap-2 text-xs text-slate-400">
+                <i className="fas fa-charging-station"></i>
+                <span>Sentinel refresh cycle: 8s</span>
+                {isRedCritical && !isGlobalDown && <span className="ml-2 text-red-400 animate-pulse"><i className="fas fa-bell"></i> RED ALERT CONDITION</span>}
+                {failover && <span className="ml-2 text-red-300 font-bold"><i className="fas fa-hand-paper"></i> FAILOVER ENGAGED</span>}
+              </div>
+            </div>
+            
+            {/* Activity Log Panel + heartbeat extra */}
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+              <div className="lg:col-span-2 bg-slate-900/60 rounded-2xl border border-slate-700/70 p-5 backdrop-blur-sm">
+                <div className="flex items-center gap-2 mb-4">
+                  <i className="fas fa-list-ul text-indigo-400"></i>
+                  <h3 className="text-white font-semibold text-lg">⚡ SYSTEM ACTIVITY LOG (LAST 5 UPDATES)</h3>
+                  <i className="fas fa-sync-alt text-slate-500 text-xs ml-auto animate-spin" style={{ animationDuration: '3s' }}></i>
+                </div>
+                <div className="space-y-2 max-h-48 overflow-y-auto log-scroll pr-1">
+                  {activityLog.length === 0 ? (
+                    <div className="text-slate-500 italic text-sm">Awaiting telemetry stream...</div>
+                  ) : (
+                    activityLog.map(entry => (
+                      <div key={entry.id} className="bg-slate-800/60 rounded-xl px-4 py-2 font-mono text-sm flex flex-wrap justify-between items-center gap-2 border-l-4 border-cyan-500/70">
+                        <span className="text-cyan-300 text-xs">{entry.text.substring(0, 12)}</span>
+                        <span className="text-slate-300 text-xs md:text-sm">{entry.text.substring(12)}</span>
+                      </div>
+                    ))
+                  )}
+                </div>
+                <div className="text-right text-[11px] text-slate-500 mt-3"><i className="far fa-eye"></i> Live ingestion — each poll creates log</div>
+              </div>
+              
+              {/* extra status summary & heartbeat indication */}
+              <div className="bg-gradient-to-br from-slate-800 to-slate-900 rounded-2xl border border-slate-700 p-5 flex flex-col justify-between">
+                <div>
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-white font-semibold"><i className="fas fa-waveform mr-2 text-emerald-400"></i> Sentinel HealthCore</h3>
+                    <div className="flex gap-1">
+                      <div className="w-2 h-2 rounded-full bg-green-500 heartbeat-pulse"></div>
+                      <div className="w-2 h-2 rounded-full bg-green-500 heartbeat-pulse" style={{ animationDelay: '0.2s' }}></div>
+                      <div className="w-2 h-2 rounded-full bg-green-500 heartbeat-pulse" style={{ animationDelay: '0.4s' }}></div>
+                    </div>
+                  </div>
+                  <div className="mt-3 text-slate-300 text-sm space-y-2">
+                    <div className="flex justify-between border-b border-slate-700/50 pb-1"><span>Alert Severity</span><span className={`font-bold ${alertLevel === 'RED' ? 'text-red-400' : alertLevel === 'ORANGE' ? 'text-orange-400' : 'text-emerald-400'}`}>{alertLevel}</span></div>
+                    <div className="flex justify-between"><span>G1↔G3 Link</span><span className="font-mono text-xs">{g1} / {g3}</span></div>
+                    <div className="flex justify-between"><span>Failover Status</span><span className={`${failover ? 'text-red-400 font-bold' : 'text-emerald-400'}`}>{failover ? 'ACTIVE REDUNDANCY' : 'STANDBY OK'}</span></div>
+                  </div>
+                </div>
+                <div className="mt-4 text-center pt-3 text-[11px] text-slate-500 border-t border-slate-700/40">
+                  <i className="fas fa-chart-line mr-1"></i> G5 Tower Telemetry • Real-time dashboard
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        {/* small overlay for blurred backdrop when global down but keep readability */}
+        {isGlobalDown && <div className="fixed inset-0 bg-red-900/5 pointer-events-none z-0"></div>}
+      </div>
+    );
+  };
+  
+  const root = ReactDOM.createRoot(document.getElementById("root"));
+  root.render(<Dashboard />);
+</script>
+</body>
+</html>

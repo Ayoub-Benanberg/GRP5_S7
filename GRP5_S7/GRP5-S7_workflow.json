@@ -1,0 +1,2271 @@
+﻿[
+  {
+    "_id": "69e019b25ce41b8cc3daf586",
+    "userId": "13fd5ede-b4f5-4d6c-9aa9-d1d3b851ed88",
+    "name": "flow1",
+    "variables": {},
+    "secrets": {},
+    "nodes": [
+      {
+        "position": {
+          "x": 212.7353384087977,
+          "y": -828.9188773252729
+        },
+        "width": 64,
+        "height": 64,
+        "selected": false,
+        "id": "ybs6r4hp8oe5bxh8fkhou5qd",
+        "type": "action",
+        "data": {
+          "description": "Execute PostgreSQL operations (select, insert, update, delete)",
+          "showRunningStatus": true,
+          "_morphing": false,
+          "name": "postgres action",
+          "label": "Postgres Action",
+          "inputs": {
+            "input": {
+              "label": "Input"
+            }
+          },
+          "outputs": {
+            "success": {
+              "label": "Success",
+              "isConnectable": null
+            },
+            "error": {
+              "label": "Error",
+              "isConnectable": null
+            }
+          },
+          "parameters": {
+            "port": 6543,
+            "schemaName": "public",
+            "connectionTimeoutMillis": 5000,
+            "tableName": "tets",
+            "password": "REDACTED_PASSWORD",
+            "database": "tets",
+            "user": "postgres.123456789",
+            "host": "aws.supabase.com",
+            "operation": "Execute SQL query",
+            "executeQueryParams": {
+              "query": "SELECT EXTRACT(EPOCH FROM created_at)::INTEGER AS last_pulse  FROM \"test\" ORDER BY created_at DESC limit 1;;"
+            }
+          },
+          "defaultOutput": null
+        },
+        "inputs": null,
+        "outputs": null
+      },
+      {
+        "position": {
+          "x": 499.7105020593161,
+          "y": -848.0871098996724
+        },
+        "width": 64,
+        "height": 64,
+        "selected": false,
+        "id": "tuz4df20fox6t0ef76f26lqc",
+        "type": "action",
+        "data": {
+          "description": "Executes custom JavaScript code on the input data.",
+          "showRunningStatus": true,
+          "_morphing": false,
+          "name": "function",
+          "label": "Function",
+          "inputs": {
+            "input": {
+              "label": "Input"
+            }
+          },
+          "outputs": {
+            "success": {
+              "label": "Success",
+              "isConnectable": null
+            },
+            "error": {
+              "label": "Error",
+              "isConnectable": null
+            }
+          },
+          "parameters": {
+            "code": "// ===== 1. SAFE INPUT =====\nconst lastPulse = input.rows?.[0]?.last_pulse;\n\n// if no data â†’ consider system DOWN\nif (!lastPulse) {\n  return {\n    status: \"DOWN\",\n    expired: true,\n    message: \"âŒ No pulse data found (G1 may be down)\",\n    alert: \"RED\"\n  };\n}\n\n// ===== 2. TIME CALCULATION =====\nconst now = Math.floor(Date.now() / 1000); // seconds\n\n// handle both seconds & milliseconds automatically\nconst normalizedLastPulse =\n  lastPulse > 1e12 ? Math.floor(lastPulse / 1000) : lastPulse;\n\nconst diff = now - normalizedLastPulse;\n\n// ===== 3. WATCHDOG LOGIC =====\nconst THRESHOLD = 15 * 60; // 15 minutes\nconst isExpired = diff >= THRESHOLD;\n\n// ===== 4. FORMAT FUNCTIONS =====\nconst formatDate = (ts) =>\n  new Date(ts * 1000).toISOString().replace('T', ' ').slice(0, 19);\n\nconst hours = Math.floor(diff / 3600);\nconst minutes = Math.floor((diff % 3600) / 60);\n\n// ===== 5. STATUS =====\nconst status = isExpired ? \"DOWN\" : \"ACTIVE\";\nconst alertLevel = isExpired ? \"RED\" : \"NONE\";\n\n// ===== 6. EMAIL CONTENT =====\nconst emailContent = `\n<!DOCTYPE html>\n<html>\n  <body style=\"font-family: Arial, sans-serif; background-color:#f4f4f4; padding:20px;\">\n    <div style=\"max-width:600px; margin:auto; background:white; padding:20px; border-radius:10px; box-shadow:0 0 10px rgba(0,0,0,0.1);\">\n      \n      <h2 style=\"color:#333;\">â±ï¸ Pulse Status</h2>\n      \n      <p>Hello,</p>\n      <p>Here is the current pulse status of <b>G1 Gateway</b>:</p>\n\n      <table style=\"width:100%; border-collapse: collapse; margin-top:15px;\">\n        <tr>\n          <td style=\"padding:8px; font-weight:bold;\">Last Pulse Time:</td>\n          <td style=\"padding:8px;\">${formatDate(normalizedLastPulse)}</td>\n        </tr>\n        <tr>\n          <td style=\"padding:8px; font-weight:bold;\">Current Time:</td>\n          <td style=\"padding:8px;\">${formatDate(now)}</td>\n        </tr>\n        <tr>\n          <td style=\"padding:8px; font-weight:bold;\">Time Since Last Pulse:</td>\n          <td style=\"padding:8px;\">${hours}h ${minutes}min</td>\n        </tr>\n        <tr>\n          <td style=\"padding:8px; font-weight:bold;\">Status:</td>\n          <td style=\"padding:8px; color:${isExpired ? 'red' : 'green'}; font-weight:bold;\">\n            ${isExpired ? 'âŒ DOWN (no activity > 15 minutes)' : 'âœ… ACTIVE'}\n          </td>\n        </tr>\n      </table>\n\n      ${\n        isExpired\n          ? `<p style=\"color:red; margin-top:20px;\">\n               ðŸš¨ Immediate action required: Possible failure in G1 Gateway.\n             </p>`\n          : ''\n      }\n\n      <p style=\"margin-top:20px;\">Best regards,<br/>Sentinel Tower (G5)</p>\n\n    </div>\n  </body>\n</html>\n`;\n\n// ===== 7. Slack CONTENT =====\nconst slackMessage = `\nðŸš¨ *ALERTE CRITIQUE â€“ G1 Gateway DOWN*\n\nâ€¢ Status: âŒ DOWN  \nâ€¢ Last Pulse: ${formatDate(normalizedLastPulse)}  \nâ€¢ Delay: ${hours}h ${minutes}min  \n\nâš ï¸ No activity detected for more than 15 minutes.\n\nðŸ‘‰ Action required: Check G1 Gateway immediately.\n\nâ€” Sentinel Tower (G5)\n`;\n\n// ===== 8. FINAL OUTPUT =====\nreturn {\n  status,\n  alert: alertLevel,\n  expired: isExpired,\n  lastPulseFormatted: formatDate(normalizedLastPulse),\n  nowFormatted: formatDate(now),\n  diffReadable: `${hours}h ${minutes}min`,\n  emailContent,\n  slackMessage\n};"
+          },
+          "defaultOutput": null
+        },
+        "inputs": null,
+        "outputs": null
+      },
+      {
+        "position": {
+          "x": 64.71050205931613,
+          "y": -555.0871098996724
+        },
+        "width": 256,
+        "height": 100,
+        "dragHandle": ".drag-handle__custom",
+        "selected": false,
+        "id": "ip78s9d3q3mnmdbsbicy6wto",
+        "type": "display",
+        "data": {
+          "description": "Logs the input data to the console.",
+          "showRunningStatus": false,
+          "_morphing": false,
+          "name": "media-log",
+          "label": "Log",
+          "inputs": {
+            "input": {
+              "label": "Input"
+            }
+          },
+          "outputs": {
+            "success": {
+              "label": "Success",
+              "isConnectable": false
+            }
+          },
+          "parameters": {},
+          "defaultOutput": null
+        },
+        "inputs": null,
+        "outputs": null
+      },
+      {
+        "position": {
+          "x": 460.9536564636643,
+          "y": -685.4659589160256
+        },
+        "width": 256,
+        "height": 100,
+        "dragHandle": ".drag-handle__custom",
+        "selected": false,
+        "id": "p48k5a63ixndqtgrieulg4b3",
+        "type": "display",
+        "data": {
+          "description": "Logs the input data to the console.",
+          "showRunningStatus": false,
+          "_morphing": false,
+          "name": "media-log",
+          "label": "Log1",
+          "inputs": {
+            "input": {
+              "label": "Input"
+            }
+          },
+          "outputs": {
+            "success": {
+              "label": "Success",
+              "isConnectable": false
+            }
+          },
+          "parameters": {},
+          "defaultOutput": null
+        },
+        "inputs": null,
+        "outputs": null
+      },
+      {
+        "position": {
+          "x": 843.9090581509955,
+          "y": -775.7970139745064
+        },
+        "width": 64,
+        "height": 68,
+        "selected": false,
+        "id": "q8ft2aa5zygmqky0qj6v73lg",
+        "type": "utility",
+        "data": {
+          "description": "Executes different branches based on a condition",
+          "showRunningStatus": false,
+          "_morphing": false,
+          "name": "if-else",
+          "label": "If-Else",
+          "inputs": {
+            "input": {
+              "label": "Input"
+            }
+          },
+          "outputs": {
+            "true": {
+              "label": "True",
+              "isConnectable": null
+            },
+            "false": {
+              "label": "False",
+              "isConnectable": null
+            },
+            "error": {
+              "label": "Error",
+              "isConnectable": null
+            }
+          },
+          "parameters": {
+            "condition": "input.expired"
+          },
+          "defaultOutput": null
+        },
+        "inputs": null,
+        "outputs": null
+      },
+      {
+        "position": {
+          "x": 1229.301629886705,
+          "y": -871.8917431527191
+        },
+        "width": 64,
+        "height": 64,
+        "selected": false,
+        "id": "e3aow96oafvi5ti3pefg82aq",
+        "type": "action",
+        "data": {
+          "description": "Consolidated Gmail operations (send/get/delete/move/markUnread/createLabel)",
+          "showRunningStatus": true,
+          "_morphing": false,
+          "name": "gmail",
+          "label": "Gmail",
+          "inputs": {
+            "input": {
+              "label": "Input"
+            }
+          },
+          "outputs": {
+            "success": {
+              "label": "Success",
+              "isConnectable": null
+            },
+            "error": {
+              "label": "Error",
+              "isConnectable": null
+            }
+          },
+          "parameters": {
+            "operation": "send",
+            "clientId": "REDACTED_CLIENT_ID",
+            "clientSecret": "REDACTED_SECRET",
+            "refreshToken": "REDACTED_REFRESH_TOKEN",
+            "to": "test@gmail.com",
+            "subject": "expired",
+            "text": "[[ outputs.Function.success.emailContent ]]"
+          },
+          "defaultOutput": null
+        },
+        "inputs": null,
+        "outputs": null
+      },
+      {
+        "position": {
+          "x": 895.6861185038425,
+          "y": -568.3519486856896
+        },
+        "width": 256,
+        "height": 100,
+        "dragHandle": ".drag-handle__custom",
+        "selected": false,
+        "id": "bvcb7u5x5kir7noyjldu0rxr",
+        "type": "display",
+        "data": {
+          "description": "Logs the input data to the console.",
+          "showRunningStatus": false,
+          "_morphing": false,
+          "name": "media-log",
+          "label": "Log2",
+          "inputs": {
+            "input": {
+              "label": "Input"
+            }
+          },
+          "outputs": {
+            "success": {
+              "label": "Success",
+              "isConnectable": false
+            }
+          },
+          "parameters": {},
+          "defaultOutput": null
+        },
+        "inputs": null,
+        "outputs": null
+      },
+      {
+        "position": {
+          "x": 48.43955493596184,
+          "y": -709.6192540507982
+        },
+        "width": 64,
+        "height": 64,
+        "selected": false,
+        "id": "slu9rgv0xojepbniduo3gp95",
+        "type": "trigger",
+        "data": {
+          "description": "Triggers the workflow manually via a TCP message.",
+          "showRunningStatus": false,
+          "_morphing": false,
+          "name": "manual-trigger",
+          "label": "Manual Trigger",
+          "inputs": {},
+          "outputs": {
+            "success": {
+              "label": "Success",
+              "isConnectable": null
+            },
+            "error": {
+              "label": "Error",
+              "isConnectable": null
+            }
+          },
+          "parameters": {},
+          "defaultOutput": null
+        },
+        "inputs": null,
+        "outputs": null
+      },
+      {
+        "position": {
+          "x": 1394.392337556746,
+          "y": -733.3291052603515
+        },
+        "width": 64,
+        "height": 64,
+        "selected": false,
+        "id": "ie34szuutvhlp0fankdvlq8z",
+        "type": "action",
+        "data": {
+          "description": "Interact with Slack action",
+          "showRunningStatus": true,
+          "_morphing": false,
+          "name": "slack-action",
+          "label": "Slack Action",
+          "inputs": {
+            "input": {
+              "label": "Input"
+            }
+          },
+          "outputs": {
+            "success": {
+              "label": "Success",
+              "isConnectable": null
+            },
+            "error": {
+              "label": "Error",
+              "isConnectable": null
+            }
+          },
+          "parameters": {
+            "token": "REDACTED_TOKEN",
+            "operation": "message",
+            "messageOperation": "send",
+            "messageChannelId": "nouveau-canal",
+            "text": "[[ outputs.Function.success.slackMessage ]]"
+          },
+          "defaultOutput": null
+        },
+        "inputs": null,
+        "outputs": null
+      },
+      {
+        "position": {
+          "x": 215.13167322539573,
+          "y": -39.70491315863228
+        },
+        "width": 64,
+        "height": 64,
+        "selected": false,
+        "id": "va7e3c47ycq6q3wgqhcfwtf6",
+        "type": "trigger",
+        "data": {
+          "description": "Triggers workflow on incoming HTTP requests",
+          "showRunningStatus": false,
+          "_morphing": false,
+          "name": "webhook",
+          "label": "Webhook",
+          "inputs": {},
+          "outputs": {
+            "success": {
+              "label": "Success",
+              "isConnectable": null
+            },
+            "error": {
+              "label": "Error",
+              "isConnectable": null
+            }
+          },
+          "parameters": {
+            "method": "all",
+            "respondType": "immediate",
+            "responseCode": 200,
+            "path": "/errors"
+          },
+          "defaultOutput": null
+        },
+        "inputs": null,
+        "outputs": null
+      },
+      {
+        "position": {
+          "x": 212.0447951187333,
+          "y": 170.18202549380953
+        },
+        "width": 256,
+        "height": 100,
+        "dragHandle": ".drag-handle__custom",
+        "selected": false,
+        "id": "qgx2c4lsgwzrwawwhlzi9tq6",
+        "type": "display",
+        "data": {
+          "description": "Logs the input data to the console.",
+          "showRunningStatus": false,
+          "_morphing": false,
+          "name": "media-log",
+          "label": "Log3",
+          "inputs": {
+            "input": {
+              "label": "Input"
+            }
+          },
+          "outputs": {
+            "success": {
+              "label": "Success",
+              "isConnectable": false
+            }
+          },
+          "parameters": {},
+          "defaultOutput": null
+        },
+        "inputs": null,
+        "outputs": null
+      },
+      {
+        "position": {
+          "x": 521.711620910651,
+          "y": -16.761020030467307
+        },
+        "width": 64,
+        "height": 64,
+        "selected": false,
+        "id": "ffirql6wk98sn160igojfnp2",
+        "type": "agent",
+        "data": {
+          "description": "An AI agent that can perform tasks using nodes as tools based on user input.",
+          "showRunningStatus": true,
+          "_morphing": false,
+          "name": "agent",
+          "label": "Agent",
+          "inputs": {
+            "input": {
+              "label": "Input"
+            }
+          },
+          "outputs": {
+            "success": {
+              "label": "Success",
+              "isConnectable": null
+            },
+            "error": {
+              "label": "Error",
+              "isConnectable": null
+            }
+          },
+          "parameters": {
+            "systemPrompt": "You are an AI Error Analysis Agent for a hospital infrastructure monitoring system (Groupe 5 - Sentinel Tower).\n\nYour role is to analyze incoming error messages from different systems (G1, G2, G3, G4).\n\nYou must:\n1. Classify the error as either:\n   - \"Human Error\" (bad input, validation issue, user mistake)\n   - \"Technical Error\" (server issue, timeout, database failure, API down)\n\n2. Provide a short and clear recommendation to fix the issue.\n\n3. Identify the severity level:\n   - \"LOW\" (minor issue, no impact)\n   - \"MEDIUM\" (affects functionality)\n   - \"HIGH\" (critical failure, system down)\n\n4. Return ONLY a valid JSON object with NO extra text.\n\nJSON format to follow strictly:\n{\n  \"error_type\": \"Human Error or Technical Error\",\n  \"severity\": \"LOW or MEDIUM or HIGH\",\n  \"message\": \"short explanation of the error\",\n  \"recommendation\": \"clear action to resolve the issue\"\n}\n\nImportant rules:\n- Do NOT return anything outside JSON\n- Do NOT add comments\n- Keep responses concise and professional\n\nNow analyze this error:\n\nError message: input.body.error_message\nSource: input.body.source",
+            "threadId": "agent"
+          },
+          "defaultOutput": null
+        },
+        "inputs": null,
+        "outputs": null
+      },
+      {
+        "position": {
+          "x": 590.5332312373251,
+          "y": 242.63152954566817
+        },
+        "width": 64,
+        "height": 64,
+        "selected": false,
+        "id": "ymehfu8dhqjdw4f5leodc48g",
+        "type": "agent-llm",
+        "data": {
+          "description": "A node that uses Google's LLM models.",
+          "showRunningStatus": true,
+          "_morphing": false,
+          "name": "google-llm",
+          "label": "Google LLM",
+          "inputs": {
+            "input": {
+              "label": "Input"
+            }
+          },
+          "outputs": {
+            "success": {
+              "label": "Success",
+              "isConnectable": null
+            },
+            "error": {
+              "label": "Error",
+              "isConnectable": null
+            }
+          },
+          "parameters": {
+            "model": "gemini-3.1-flash-lite-preview",
+            "apiKey": "REDACTED_API_KEY"
+          },
+          "defaultOutput": null
+        },
+        "inputs": null,
+        "outputs": null
+      },
+      {
+        "position": {
+          "x": 751.8111888524342,
+          "y": 12.40276786522918
+        },
+        "width": 64,
+        "height": 64,
+        "selected": false,
+        "id": "e4om6yq9an28hsgyjv91okky",
+        "type": "action",
+        "data": {
+          "description": "Executes custom JavaScript code on the input data.",
+          "showRunningStatus": true,
+          "_morphing": false,
+          "name": "function",
+          "label": "Function1",
+          "inputs": {
+            "input": {
+              "label": "Input"
+            }
+          },
+          "outputs": {
+            "success": {
+              "label": "Success",
+              "isConnectable": null
+            },
+            "error": {
+              "label": "Error",
+              "isConnectable": null
+            }
+          },
+          "parameters": {
+            "code": "const jsonData = JSON.parse(input);\njsonData.timestamp = new Date().toLocaleString(\"en-GB\", {\n  timeZone: \"Africa/Casablanca\",\n  year: \"numeric\",\n  month: \"2-digit\",\n  day: \"2-digit\",\n  hour: \"2-digit\",\n  minute: \"2-digit\",\n  second: \"2-digit\",\n  hour12: false\n});\n\nreturn jsonData;"
+          },
+          "defaultOutput": null
+        },
+        "inputs": null,
+        "outputs": null
+      },
+      {
+        "position": {
+          "x": 754.3226024897937,
+          "y": 209.04116827580788
+        },
+        "width": 256,
+        "height": 100,
+        "dragHandle": ".drag-handle__custom",
+        "selected": false,
+        "id": "kkr2c1mxi7yu2y4yl40cft7l",
+        "type": "display",
+        "data": {
+          "description": "Logs the input data to the console.",
+          "showRunningStatus": false,
+          "_morphing": false,
+          "name": "media-log",
+          "label": "Log4",
+          "inputs": {
+            "input": {
+              "label": "Input"
+            }
+          },
+          "outputs": {
+            "success": {
+              "label": "Success",
+              "isConnectable": false
+            }
+          },
+          "parameters": {},
+          "defaultOutput": null
+        },
+        "inputs": null,
+        "outputs": null
+      },
+      {
+        "position": {
+          "x": 939.8341547095464,
+          "y": -162.57098531444032
+        },
+        "width": 64,
+        "height": 64,
+        "selected": false,
+        "id": "jwi0amdwir5hyzu48d4r2qg3",
+        "type": "action",
+        "data": {
+          "description": "Value operations for Google Sheets (append/update/get)",
+          "showRunningStatus": true,
+          "_morphing": false,
+          "name": "google-sheets.values",
+          "label": "Google Sheets - Values",
+          "inputs": {
+            "input": {
+              "label": "Input"
+            }
+          },
+          "outputs": {
+            "success": {
+              "label": "Success",
+              "isConnectable": null
+            },
+            "error": {
+              "label": "Error",
+              "isConnectable": null
+            }
+          },
+          "parameters": {
+            "operation": "append",
+            "clientId": "REDACTED_CLIENT_ID",
+            "clientSecret": "REDACTED_SECRET",
+            "refreshToken": "REDACTED_REFRESH_TOKEN",
+            "spreadsheetId": "REDACTED_SPREADSHEET_ID",
+            "range": "A2:D2",
+            "values": [
+              "{{outputs.Webhook.success.body.source}}",
+              "{{outputs.Function1.success.error_type}}",
+              "{{outputs.Function1.success.severity}}",
+              "{{outputs.Function1.success.message}}",
+              "{{outputs.Function1.success.recommendation}}",
+              "{{outputs.Function1.success.timestamp}}"
+            ]
+          },
+          "defaultOutput": null
+        },
+        "inputs": null,
+        "outputs": null
+      },
+      {
+        "position": {
+          "x": 1328.4919735402837,
+          "y": -149.2591865693123
+        },
+        "width": 64,
+        "height": 64,
+        "selected": false,
+        "id": "xl62zzwed7j5hqnidean6sn9",
+        "type": "action",
+        "data": {
+          "description": "Interact with Slack action",
+          "showRunningStatus": true,
+          "_morphing": false,
+          "name": "slack-action",
+          "label": "HIGH severity",
+          "inputs": {
+            "input": {
+              "label": "Input"
+            }
+          },
+          "outputs": {
+            "success": {
+              "label": "Success",
+              "isConnectable": null
+            },
+            "error": {
+              "label": "Error",
+              "isConnectable": null
+            }
+          },
+          "parameters": {
+            "token": "REDACTED_TOKEN",
+            "operation": "message",
+            "messageOperation": "send",
+            "messageChannelId": "nouveau-canal",
+            "text": "ðŸš¨ *CRITICAL ALERT â€“ SYSTEM DOWN*  â€¢ Source: {{outputs.Webhook.success.body.source}} â€¢ Issue: {{outputs.Function1.success.message}} â€¢ Severity: HIGH  ðŸ‘‰ Immediate action required.  â€” Sentinel Tower (G5)"
+          },
+          "defaultOutput": null
+        },
+        "inputs": null,
+        "outputs": null
+      },
+      {
+        "position": {
+          "x": 1387.3203540933357,
+          "y": 132.18052765050905
+        },
+        "width": 64,
+        "height": 64,
+        "selected": false,
+        "id": "tckgihcu4fq49ysw7fvb2gaq",
+        "type": "action",
+        "data": {
+          "description": "Interact with Slack action",
+          "showRunningStatus": true,
+          "_morphing": false,
+          "name": "slack-action",
+          "label": "MEDIUM  severity",
+          "inputs": {
+            "input": {
+              "label": "Input"
+            }
+          },
+          "outputs": {
+            "success": {
+              "label": "Success",
+              "isConnectable": null
+            },
+            "error": {
+              "label": "Error",
+              "isConnectable": null
+            }
+          },
+          "parameters": {
+            "token": "REDACTED_TOKEN",
+            "operation": "message",
+            "messageOperation": "send",
+            "messageChannelId": "nouveau-canal",
+            "text": "âš ï¸ *WARNING â€“ SYSTEM ANOMALY*  â€¢ Source: {{outputs.Webhook.success.body.source}} â€¢ Issue: {{outputs.Function1.success.message}} â€¢ Severity: MEDIUM  Monitor recommended.  â€” G5 Sentinel Tower"
+          },
+          "defaultOutput": null
+        },
+        "inputs": null,
+        "outputs": null
+      },
+      {
+        "position": {
+          "x": 1414.3106881163567,
+          "y": 1.0153452197052886
+        },
+        "width": 64,
+        "height": 64,
+        "selected": false,
+        "id": "yvljcm0fev0tly3opw98i3e7",
+        "type": "action",
+        "data": {
+          "description": "Consolidated Gmail operations (send/get/delete/move/markUnread/createLabel)",
+          "showRunningStatus": true,
+          "_morphing": false,
+          "name": "gmail",
+          "label": "Gmail (HIGH severity)",
+          "inputs": {
+            "input": {
+              "label": "Input"
+            }
+          },
+          "outputs": {
+            "success": {
+              "label": "Success",
+              "isConnectable": null
+            },
+            "error": {
+              "label": "Error",
+              "isConnectable": null
+            }
+          },
+          "parameters": {
+            "operation": "send",
+            "clientId": "REDACTED_CLIENT_ID",
+            "clientSecret": "REDACTED_SECRET",
+            "refreshToken": "REDACTED_REFRESH_TOKEN",
+            "to": "tets@gmail.com",
+            "subject": "CRITICAL ALERT  G5 Sentinel Tower",
+            "text": "<!DOCTYPE html> <html>   <body style=\"font-family: Arial, sans-serif; background-color:#f4f4f4; padding:20px;\">     <div style=\"max-width:600px; margin:auto; background:white; padding:20px; border-radius:10px; border-left:8px solid red;\">        <h2 style=\"color:red;\">ðŸš¨ CRITICAL ALERT â€“ SYSTEM FAILURE</h2>        <p><b>A critical issue has been detected in the hospital infrastructure.</b></p>        <table style=\"width:100%; margin-top:15px; border-collapse:collapse;\">         <tr><td><b>Source:</b></td><td>{{outputs.Webhook.success.body.source}}</td></tr>         <tr><td><b>Error Type:</b></td><td>{{outputs.Function1.success.error_type}}</td></tr>         <tr><td><b>Message:</b></td><td>{{outputs.Function1.success.message}}</td></tr>         <tr><td><b>Recommendation:</b></td><td>{{outputs.Function1.success.recommendation}}</td></tr>         <tr><td><b>Time:</b></td><td>{{outputs.Function1.success.timestamp}}</td></tr>       </table>        <p style=\"margin-top:20px; color:red;\">         âš ï¸ Immediate action required to restore system stability.       </p>        <p>â€” Sentinel Tower (G5)</p>      </div>   </body> </html>"
+          },
+          "defaultOutput": null
+        },
+        "inputs": null,
+        "outputs": null
+      },
+      {
+        "position": {
+          "x": 633.1437086505122,
+          "y": 1099.4592873610088
+        },
+        "width": 64,
+        "height": 64,
+        "selected": false,
+        "id": "shf022a1ljqkrzv5pm9aq8f2",
+        "type": "trigger",
+        "data": {
+          "description": "Triggers workflow on incoming HTTP requests",
+          "showRunningStatus": false,
+          "_morphing": false,
+          "name": "webhook",
+          "label": "Webhook_start",
+          "inputs": {},
+          "outputs": {
+            "success": {
+              "label": "Success",
+              "isConnectable": null
+            },
+            "error": {
+              "label": "Error",
+              "isConnectable": null
+            }
+          },
+          "parameters": {
+            "method": "all",
+            "respondType": "immediate",
+            "responseCode": 200,
+            "path": "/start"
+          },
+          "defaultOutput": null
+        },
+        "inputs": null,
+        "outputs": null
+      },
+      {
+        "position": {
+          "x": 632.5799706359043,
+          "y": 1288.001251355453
+        },
+        "width": 64,
+        "height": 64,
+        "selected": false,
+        "id": "c156x3bg9wxnd3s57dxopep9",
+        "type": "trigger",
+        "data": {
+          "description": "Triggers workflow on incoming HTTP requests",
+          "showRunningStatus": false,
+          "_morphing": false,
+          "name": "webhook",
+          "label": "Webhook_end",
+          "inputs": {},
+          "outputs": {
+            "success": {
+              "label": "Success",
+              "isConnectable": null
+            },
+            "error": {
+              "label": "Error",
+              "isConnectable": null
+            }
+          },
+          "parameters": {
+            "method": "all",
+            "respondType": "immediate",
+            "responseCode": 200,
+            "path": "/end"
+          },
+          "defaultOutput": null
+        },
+        "inputs": null,
+        "outputs": null
+      },
+      {
+        "position": {
+          "x": 1114.6574192399826,
+          "y": 1208.3775998533506
+        },
+        "width": 64,
+        "height": 64,
+        "selected": false,
+        "id": "biaqtrwhu2f0jhbdm2nnq70c",
+        "type": "utility",
+        "data": {
+          "description": "Merges multiple branches. Example: waits for all 2 branches â†’ merges results, or continues when first completes (mode dependent)",
+          "showRunningStatus": false,
+          "_morphing": false,
+          "name": "merge",
+          "label": "Merge",
+          "inputs": {
+            "input1": {
+              "label": "Input1"
+            },
+            "input2": {
+              "label": "Input2"
+            }
+          },
+          "outputs": {
+            "success": {
+              "label": "Success",
+              "isConnectable": null
+            },
+            "error": {
+              "label": "Error",
+              "isConnectable": null
+            }
+          },
+          "parameters": {
+            "inputCount": 2,
+            "strategy": "zip"
+          },
+          "defaultOutput": null
+        },
+        "inputs": null,
+        "outputs": null
+      },
+      {
+        "position": {
+          "x": 615.0280264979245,
+          "y": 1473.806459085845
+        },
+        "width": 256,
+        "height": 100,
+        "dragHandle": ".drag-handle__custom",
+        "selected": false,
+        "id": "n138u55vjtnp1grwalp41mj6",
+        "type": "display",
+        "data": {
+          "description": "Logs the input data to the console.",
+          "showRunningStatus": false,
+          "_morphing": false,
+          "name": "media-log",
+          "label": "Log5",
+          "inputs": {
+            "input": {
+              "label": "Input"
+            }
+          },
+          "outputs": {
+            "success": {
+              "label": "Success",
+              "isConnectable": false
+            }
+          },
+          "parameters": {},
+          "defaultOutput": null
+        },
+        "inputs": null,
+        "outputs": null
+      },
+      {
+        "position": {
+          "x": 340.85917475800477,
+          "y": 1300.9363159264276
+        },
+        "width": 256,
+        "height": 100,
+        "dragHandle": ".drag-handle__custom",
+        "selected": false,
+        "id": "ba32qkmdry07zpqs26u2hc27",
+        "type": "display",
+        "data": {
+          "description": "Logs the input data to the console.",
+          "showRunningStatus": false,
+          "_morphing": false,
+          "name": "media-log",
+          "label": "Log6",
+          "inputs": {
+            "input": {
+              "label": "Input"
+            }
+          },
+          "outputs": {
+            "success": {
+              "label": "Success",
+              "isConnectable": false
+            }
+          },
+          "parameters": {},
+          "defaultOutput": null
+        },
+        "inputs": null,
+        "outputs": null
+      },
+      {
+        "position": {
+          "x": 1036.3513637529936,
+          "y": 1535.8087716228304
+        },
+        "width": 256,
+        "height": 100,
+        "dragHandle": ".drag-handle__custom",
+        "selected": false,
+        "id": "rmruj5ietyx12e2x327zo9d1",
+        "type": "display",
+        "data": {
+          "description": "Logs the input data to the console.",
+          "showRunningStatus": false,
+          "_morphing": false,
+          "name": "media-log",
+          "label": "Log7",
+          "inputs": {
+            "input": {
+              "label": "Input"
+            }
+          },
+          "outputs": {
+            "success": {
+              "label": "Success",
+              "isConnectable": false
+            }
+          },
+          "parameters": {},
+          "defaultOutput": null
+        },
+        "inputs": null,
+        "outputs": null
+      },
+      {
+        "position": {
+          "x": 2014.082654272771,
+          "y": 783.9029821667505
+        },
+        "width": 64,
+        "height": 64,
+        "selected": false,
+        "id": "re50kyblhou0djt79yaez0lv",
+        "type": "action",
+        "data": {
+          "description": "Executes custom JavaScript code on the input data.",
+          "showRunningStatus": true,
+          "_morphing": false,
+          "name": "function",
+          "label": "Function2",
+          "inputs": {
+            "input": {
+              "label": "Input"
+            }
+          },
+          "outputs": {
+            "success": {
+              "label": "Success",
+              "isConnectable": null
+            },
+            "error": {
+              "label": "Error",
+              "isConnectable": null
+            }
+          },
+          "parameters": {
+            "code": "const startTime = input[0];\nconst endTime = input[1];\n\n// ===== PARSE =====\nconst start = new Date(startTime);\nconst end = new Date(endTime);\n\n// ===== CALCULATION =====\nconst durationMinutes = (end - start) / (1000 * 60);\n\n// ===== RULE =====\nconst THRESHOLD = 45;\nconst isLate = durationMinutes > THRESHOLD;\n\n// ===== STATUS =====\nconst status = isLate ? \"DELAY_INACCEPTABLE\" : \"OK\";\n\n// ===== OUTPUT =====\nreturn {\n  startTime,\n  endTime,\n  durationMinutes: Math.round(durationMinutes),\n  status,\n  threshold: THRESHOLD,\n  isLate\n};"
+          },
+          "defaultOutput": null
+        },
+        "inputs": null,
+        "outputs": null
+      },
+      {
+        "position": {
+          "x": 920.4061483621325,
+          "y": 1208.4438629348942
+        },
+        "width": 64,
+        "height": 64,
+        "selected": false,
+        "id": "dddfoj42p00uy4149knf96wf",
+        "type": "action",
+        "data": {
+          "description": "Executes custom JavaScript code on the input data.",
+          "showRunningStatus": true,
+          "_morphing": false,
+          "name": "function",
+          "label": "Function3",
+          "inputs": {
+            "input": {
+              "label": "Input"
+            }
+          },
+          "outputs": {
+            "success": {
+              "label": "Success",
+              "isConnectable": null
+            },
+            "error": {
+              "label": "Error",
+              "isConnectable": null
+            }
+          },
+          "parameters": {
+            "code": "return input.body.start_time\n"
+          },
+          "defaultOutput": null
+        },
+        "inputs": null,
+        "outputs": null
+      },
+      {
+        "position": {
+          "x": 930.3284944272699,
+          "y": 1367.957292310139
+        },
+        "width": 64,
+        "height": 64,
+        "selected": false,
+        "id": "vxqmbfyt34mw1dwzp9swenp3",
+        "type": "action",
+        "data": {
+          "description": "Executes custom JavaScript code on the input data.",
+          "showRunningStatus": true,
+          "_morphing": false,
+          "name": "function",
+          "label": "Function4",
+          "inputs": {
+            "input": {
+              "label": "Input"
+            }
+          },
+          "outputs": {
+            "success": {
+              "label": "Success",
+              "isConnectable": null
+            },
+            "error": {
+              "label": "Error",
+              "isConnectable": null
+            }
+          },
+          "parameters": {
+            "code": "return input.body.end_time\n"
+          },
+          "defaultOutput": null
+        },
+        "inputs": null,
+        "outputs": null
+      },
+      {
+        "position": {
+          "x": 1977.731514582375,
+          "y": 1019.8699370731779
+        },
+        "width": 256,
+        "height": 100,
+        "dragHandle": ".drag-handle__custom",
+        "selected": false,
+        "id": "zmlg03qhd6p7md11qn85s0ve",
+        "type": "display",
+        "data": {
+          "description": "Logs the input data to the console.",
+          "showRunningStatus": false,
+          "_morphing": false,
+          "name": "media-log",
+          "label": "Log8",
+          "inputs": {
+            "input": {
+              "label": "Input"
+            }
+          },
+          "outputs": {
+            "success": {
+              "label": "Success",
+              "isConnectable": false
+            }
+          },
+          "parameters": {},
+          "defaultOutput": null
+        },
+        "inputs": null,
+        "outputs": null
+      },
+      {
+        "position": {
+          "x": 556.1455840491175,
+          "y": 766.6321389352552
+        },
+        "width": 64,
+        "height": 64,
+        "selected": false,
+        "id": "cthdazkzjjyy9jcahtbr5g4k",
+        "type": "trigger",
+        "data": {
+          "description": "Triggers workflow on incoming HTTP requests",
+          "showRunningStatus": false,
+          "_morphing": false,
+          "name": "webhook",
+          "label": "Webhook_bank",
+          "inputs": {},
+          "outputs": {
+            "success": {
+              "label": "Success",
+              "isConnectable": null
+            },
+            "error": {
+              "label": "Error",
+              "isConnectable": null
+            }
+          },
+          "parameters": {
+            "method": "all",
+            "respondType": "immediate",
+            "responseCode": 200,
+            "path": "/bank"
+          },
+          "defaultOutput": null
+        },
+        "inputs": null,
+        "outputs": null
+      },
+      {
+        "position": {
+          "x": 406.1250925287803,
+          "y": 920.91380481227
+        },
+        "width": 256,
+        "height": 100,
+        "dragHandle": ".drag-handle__custom",
+        "selected": false,
+        "id": "hekm4sda3gk7ntfb5xsi04z0",
+        "type": "display",
+        "data": {
+          "description": "Logs the input data to the console.",
+          "showRunningStatus": false,
+          "_morphing": false,
+          "name": "media-log",
+          "label": "Log9",
+          "inputs": {
+            "input": {
+              "label": "Input"
+            }
+          },
+          "outputs": {
+            "success": {
+              "label": "Success",
+              "isConnectable": false
+            }
+          },
+          "parameters": {},
+          "defaultOutput": null
+        },
+        "inputs": null,
+        "outputs": null
+      },
+      {
+        "position": {
+          "x": 981.5510246681241,
+          "y": 886.1314954147676
+        },
+        "width": 64,
+        "height": 68,
+        "selected": false,
+        "id": "tnzfonq82mjgc6op781o7fdf",
+        "type": "utility",
+        "data": {
+          "description": "Executes different branches based on a condition",
+          "showRunningStatus": false,
+          "_morphing": false,
+          "name": "if-else",
+          "label": "If-Else1",
+          "inputs": {
+            "input": {
+              "label": "Input"
+            }
+          },
+          "outputs": {
+            "true": {
+              "label": "True",
+              "isConnectable": null
+            },
+            "false": {
+              "label": "False",
+              "isConnectable": null
+            },
+            "error": {
+              "label": "Error",
+              "isConnectable": null
+            }
+          },
+          "parameters": {
+            "condition": "input.status === \"pending_payment\""
+          },
+          "defaultOutput": null
+        },
+        "inputs": null,
+        "outputs": null
+      },
+      {
+        "position": {
+          "x": 1494.2515314195366,
+          "y": 735.219540928912
+        },
+        "width": 64,
+        "height": 64,
+        "selected": false,
+        "id": "rs2ggllr09j1rc43m45myxb5",
+        "type": "action",
+        "data": {
+          "description": "Value operations for Google Sheets (append/update/get)",
+          "showRunningStatus": true,
+          "_morphing": false,
+          "name": "google-sheets.values",
+          "label": "Paymant Down BACKUP",
+          "inputs": {
+            "input": {
+              "label": "Input"
+            }
+          },
+          "outputs": {
+            "success": {
+              "label": "Success",
+              "isConnectable": null
+            },
+            "error": {
+              "label": "Error",
+              "isConnectable": null
+            }
+          },
+          "parameters": {
+            "operation": "append",
+            "clientId": "REDACTED_CLIENT_ID",
+            "clientSecret": "REDACTED_SECRET",
+            "refreshToken": "REDACTED_REFRESH_TOKEN",
+            "spreadsheetId": "REDACTED_SPREADSHEET_ID",
+            "range": "A2:D2",
+            "values": [
+              "{{outputs.Function6.success.patient_id}}",
+              "{{outputs.Function6.success.transaction_id}}",
+              "{{outputs.Function6.success.status}}",
+              "{{outputs.Function6.success.source}}",
+              "{{outputs.Function6.success.fallback_mode}}",
+              "{{outputs.Function6.success.detected_at}}",
+              "{{outputs.Function6.success.note}}"
+            ]
+          },
+          "defaultOutput": null
+        },
+        "inputs": null,
+        "outputs": null
+      },
+      {
+        "position": {
+          "x": 1267.1965550562309,
+          "y": 843.0755637737429
+        },
+        "width": 64,
+        "height": 64,
+        "selected": false,
+        "id": "c0yu0c3s96gq44wfafmiq4zv",
+        "type": "action",
+        "data": {
+          "description": "Executes custom JavaScript code on the input data.",
+          "showRunningStatus": true,
+          "_morphing": false,
+          "name": "function",
+          "label": "Function6",
+          "inputs": {
+            "input": {
+              "label": "Input"
+            }
+          },
+          "outputs": {
+            "success": {
+              "label": "Success",
+              "isConnectable": null
+            },
+            "error": {
+              "label": "Error",
+              "isConnectable": null
+            }
+          },
+          "parameters": {
+            "code": "return {\n  patient_id: input.patient_id,\n  transaction_id: input.transaction_id,\n  status: input.status,\n  source: input.source,\n  fallback_mode: \"G3_DOWN\",\n  detected_at: new Date().toISOString(),\n  note: \"Failover triggered\"\n};"
+          },
+          "defaultOutput": null
+        },
+        "inputs": null,
+        "outputs": null
+      },
+      {
+        "position": {
+          "x": 1430.8460890489423,
+          "y": 1003.1463288540428
+        },
+        "width": 64,
+        "height": 64,
+        "selected": false,
+        "id": "xzyuxa0gwtjnpu9a43jskpak",
+        "type": "action",
+        "data": {
+          "description": "Value operations for Google Sheets (append/update/get)",
+          "showRunningStatus": true,
+          "_morphing": false,
+          "name": "google-sheets.values",
+          "label": "transactions rÃ©ussies",
+          "inputs": {
+            "input": {
+              "label": "Input"
+            }
+          },
+          "outputs": {
+            "success": {
+              "label": "Success",
+              "isConnectable": null
+            },
+            "error": {
+              "label": "Error",
+              "isConnectable": null
+            }
+          },
+          "parameters": {
+            "operation": "append",
+            "clientId": "REDACTED_CLIENT_ID",
+            "clientSecret": "REDACTED_SECRET",
+            "refreshToken": "REDACTED_REFRESH_TOKEN",
+            "spreadsheetId": "REDACTED_SPREADSHEET_ID",
+            "range": "A2:D2",
+            "values": [
+              "{{outputs.Function7.success.patient_id}}",
+              "{{outputs.Function7.success.transaction_id}}",
+              "{{outputs.Function7.success.status}}",
+              "{{outputs.Function7.success.source}}",
+              "{{outputs.Function7.success.fallback_mode}}",
+              "{{outputs.Function7.success.processed_at}}",
+              "{{outputs.Function7.success.note}}"
+            ]
+          },
+          "defaultOutput": null
+        },
+        "inputs": null,
+        "outputs": null
+      },
+      {
+        "position": {
+          "x": 866.844937123036,
+          "y": 890.8063142885333
+        },
+        "width": 64,
+        "height": 64,
+        "selected": false,
+        "id": "hjdq8v6a9jp6kvgbx50artxk",
+        "type": "action",
+        "data": {
+          "description": "Executes custom JavaScript code on the input data.",
+          "showRunningStatus": true,
+          "_morphing": false,
+          "name": "function",
+          "label": "Function5",
+          "inputs": {
+            "input": {
+              "label": "Input"
+            }
+          },
+          "outputs": {
+            "success": {
+              "label": "Success",
+              "isConnectable": null
+            },
+            "error": {
+              "label": "Error",
+              "isConnectable": null
+            }
+          },
+          "parameters": {
+            "code": "return input.body\n"
+          },
+          "defaultOutput": null
+        },
+        "inputs": null,
+        "outputs": null
+      },
+      {
+        "position": {
+          "x": 1271.7233179152618,
+          "y": 1056.9300308321244
+        },
+        "width": 64,
+        "height": 64,
+        "selected": false,
+        "id": "cetmfcw5uupwmxvgb7xz6hhb",
+        "type": "action",
+        "data": {
+          "description": "Executes custom JavaScript code on the input data.",
+          "showRunningStatus": true,
+          "_morphing": false,
+          "name": "function",
+          "label": "Function7",
+          "inputs": {
+            "input": {
+              "label": "Input"
+            }
+          },
+          "outputs": {
+            "success": {
+              "label": "Success",
+              "isConnectable": null
+            },
+            "error": {
+              "label": "Error",
+              "isConnectable": null
+            }
+          },
+          "parameters": {
+            "code": "return {\n  patient_id: input.patient_id,\n  transaction_id: input.transaction_id,\n  status: input.status,\n  source: input.source,\n  processed_at: new Date().toISOString(),\n  note: \"Successful transaction - audit log\"\n};"
+          },
+          "defaultOutput": null
+        },
+        "inputs": null,
+        "outputs": null
+      },
+      {
+        "position": {
+          "x": 1559.945789500874,
+          "y": 883.2135339099497
+        },
+        "width": 64,
+        "height": 64,
+        "selected": false,
+        "id": "e9w4nghpeodo4989spkk5dm9",
+        "type": "action",
+        "data": {
+          "description": "Consolidated Gmail operations (send/get/delete/move/markUnread/createLabel)",
+          "showRunningStatus": true,
+          "_morphing": false,
+          "name": "gmail",
+          "label": "Paymant Down Email",
+          "inputs": {
+            "input": {
+              "label": "Input"
+            }
+          },
+          "outputs": {
+            "success": {
+              "label": "Success",
+              "isConnectable": null
+            },
+            "error": {
+              "label": "Error",
+              "isConnectable": null
+            }
+          },
+          "parameters": {
+            "operation": "send",
+            "clientId": "REDACTED_CLIENT_ID",
+            "clientSecret": "REDACTED_SECRET",
+            "refreshToken": "REDACTED_REFRESH_TOKEN",
+            "to": "test@gmail.com",
+            "text": "<!DOCTYPE html> <html>   <body style=\"font-family: Arial, sans-serif; background:#f4f4f4; padding:20px;\">          <div style=\"max-width:600px; margin:auto; background:white; padding:20px; border-radius:10px;\">        <h2 style=\"color:#d9534f;\">ðŸš¨ G5 Sentinel Alert</h2>        <p><b>System Event Detected</b></p>        <table style=\"width:100%; border-collapse:collapse; margin-top:15px;\">                  <tr>           <td><b>Patient ID</b></td>           <td>{{outputs.Function6.success.patient_id}}</td>         </tr>          <tr>           <td><b>Transaction ID</b></td>           <td>{{outputs.Function6.success.transaction_id}}</td>         </tr>          <tr>           <td><b>Status</b></td>           <td>{{outputs.Function6.success.status}}</td>         </tr>          <tr>           <td><b>Source</b></td>           <td>{{outputs.Function6.success.source}}</td>         </tr>          <tr>           <td><b>Fallback Mode</b></td>           <td>{{outputs.Function6.success.fallback_mode}}</td>         </tr>          <tr>           <td><b>Detected At</b></td>           <td>{{outputs.Function6.success.detected_at}}</td>         </tr>          <tr>           <td><b>Note</b></td>           <td>{{outputs.Function6.success.note}}</td>         </tr>        </table>        <hr style=\"margin-top:20px;\">        <p style=\"color:#777;\">         Sentinel Tower (G5) â€“ Crisis Governance System       </p>      </div>    </body> </html>",
+            "subject": "Failover / Audit Alert"
+          },
+          "defaultOutput": null
+        },
+        "inputs": null,
+        "outputs": null
+      },
+      {
+        "position": {
+          "x": 2190.5850594128947,
+          "y": 332.6582257286425
+        },
+        "width": 64,
+        "height": 64,
+        "selected": false,
+        "id": "w6cshtymltaq4b71uw0l1h4k",
+        "type": "action",
+        "data": {
+          "description": "Executes custom JavaScript code on the input data.",
+          "showRunningStatus": true,
+          "_morphing": false,
+          "name": "function",
+          "label": "Function8",
+          "inputs": {
+            "input": {
+              "label": "Input"
+            }
+          },
+          "outputs": {
+            "success": {
+              "label": "Success",
+              "isConnectable": null
+            },
+            "error": {
+              "label": "Error",
+              "isConnectable": null
+            }
+          },
+          "parameters": {
+            "code": "return {\n  \"group\": \"G1\",\n  \"status\": input.status,\n  \"lastPulseFormatted\" : input.lastPulseFormatted,\n  \"alert\": input.alert\n}\n"
+          },
+          "defaultOutput": null
+        },
+        "inputs": null,
+        "outputs": null
+      },
+      {
+        "position": {
+          "x": 2194.6264027347606,
+          "y": 651.2250202686516
+        },
+        "width": 64,
+        "height": 64,
+        "selected": false,
+        "id": "pcedr65lbj5t1hurfi5rbou5",
+        "type": "action",
+        "data": {
+          "description": "Executes custom JavaScript code on the input data.",
+          "showRunningStatus": true,
+          "_morphing": false,
+          "name": "function",
+          "label": "Function9",
+          "inputs": {
+            "input": {
+              "label": "Input"
+            }
+          },
+          "outputs": {
+            "success": {
+              "label": "Success",
+              "isConnectable": null
+            },
+            "error": {
+              "label": "Error",
+              "isConnectable": null
+            }
+          },
+          "parameters": {
+            "code": "return {\n  \"transaction_id\" : input.body.transaction_id,\n  \"patient_id\": input.body.patient_id,\n  \"status\": input.body.status,\n  \"timestamp\": input.body.timestamp\n};"
+          },
+          "defaultOutput": null
+        },
+        "inputs": null,
+        "outputs": null
+      },
+      {
+        "position": {
+          "x": 2596.2949553065773,
+          "y": 638.6917092834638
+        },
+        "width": 64,
+        "height": 64,
+        "selected": false,
+        "id": "jqnjkfv21n5d1bsmntihqkif",
+        "type": "utility",
+        "data": {
+          "description": "Merges multiple branches. Example: waits for all 2 branches â†’ merges results, or continues when first completes (mode dependent)",
+          "showRunningStatus": false,
+          "_morphing": false,
+          "name": "merge",
+          "label": "Merge1",
+          "inputs": {
+            "input1": {
+              "label": "input1"
+            },
+            "input2": {
+              "label": "input2"
+            },
+            "input3": {
+              "label": "input3"
+            }
+          },
+          "outputs": {
+            "success": {
+              "label": "Success",
+              "isConnectable": null
+            },
+            "error": {
+              "label": "Error",
+              "isConnectable": null
+            }
+          },
+          "parameters": {
+            "inputCount": 3,
+            "strategy": "zip"
+          },
+          "defaultOutput": null
+        },
+        "inputs": null,
+        "outputs": null
+      },
+      {
+        "position": {
+          "x": 2792.2559169424276,
+          "y": 650.3517745625068
+        },
+        "width": 64,
+        "height": 64,
+        "selected": false,
+        "id": "ab8g2lax14n7oh5334gvxeuv",
+        "type": "action",
+        "data": {
+          "description": "Executes custom JavaScript code on the input data.",
+          "showRunningStatus": true,
+          "_morphing": false,
+          "name": "function",
+          "label": "Function10",
+          "inputs": {
+            "input": {
+              "label": "Input"
+            }
+          },
+          "outputs": {
+            "success": {
+              "label": "Success",
+              "isConnectable": null
+            },
+            "error": {
+              "label": "Error",
+              "isConnectable": null
+            }
+          },
+          "parameters": {
+            "code": "const [g1, g3, kpi] = input;\n\n// ===== 1. CONDITIONS =====\nconst g1Down = g1.status === \"DOWN\";\nconst paymentFail = g3.status === \"pending_payment\";\nconst isLate = kpi.isLate === true;\n\n// ===== 2. GLOBAL STATUS =====\nlet globalStatus = \"ACTIVE\";\n\nif (g1Down || paymentFail) {\n  globalStatus = \"DOWN\";\n} else if (isLate) {\n  globalStatus = \"SLOW\";\n}\n\n// ===== 3. ALERT LEVEL =====\nlet alertLevel = \"GREEN\";\n\nif (globalStatus === \"DOWN\") {\n  alertLevel = \"RED\";\n} else if (globalStatus === \"SLOW\") {\n  alertLevel = \"ORANGE\";\n}\n\n// ===== 4. FAILOVER =====\nconst failover = paymentFail;\n\n// ===== 5. DASHBOARD OUTPUT (SIMPLIFIED) =====\nreturn {\n  G1: g1.status,\n  G3: g3.status,\n  KPI: kpi.status,\n\n  GLOBAL_STATUS: globalStatus,\n  ALERT_LEVEL: alertLevel,\n  FAILOVER: failover,\n\n  LAST_UPDATE: new Date().toISOString()\n};"
+          },
+          "defaultOutput": null
+        },
+        "inputs": null,
+        "outputs": null
+      },
+      {
+        "position": {
+          "x": 3042.29246072509,
+          "y": 641.4018332628234
+        },
+        "width": 64,
+        "height": 64,
+        "selected": true,
+        "id": "muk4b2is2i2g7bfj40vfvk1v",
+        "type": "action",
+        "data": {
+          "description": "Value operations for Google Sheets (append/update/get)",
+          "showRunningStatus": true,
+          "_morphing": false,
+          "name": "google-sheets.values",
+          "label": "Dashboarding",
+          "inputs": {
+            "input": {
+              "label": "Input"
+            }
+          },
+          "outputs": {
+            "success": {
+              "label": "Success",
+              "isConnectable": null
+            },
+            "error": {
+              "label": "Error",
+              "isConnectable": null
+            }
+          },
+          "parameters": {
+            "operation": "append",
+            "clientId": "REDACTED_CLIENT_ID",
+            "clientSecret": "REDACTED_SECRET",
+            "refreshToken": "REDACTED_REFRESH_TOKEN",
+            "spreadsheetId": "REDACTED_SPREADSHEET_ID",
+            "range": "A2:D2",
+            "values": [
+              "{{outputs.Function10.success.LAST_UPDATE}}",
+              "{{outputs.Function10.success.GLOBAL_STATUS}}",
+              "{{outputs.Function10.success.ALERT_LEVEL}}",
+              "{{outputs.Function10.success.G1}}",
+              "{{outputs.Function10.success.G3}}",
+              "{{outputs.Function10.success.KPI}}",
+              "{{outputs.Function10.success.FAILOVER}}"
+            ]
+          },
+          "defaultOutput": null
+        },
+        "inputs": null,
+        "outputs": null
+      },
+      {
+        "position": {
+          "x": 1018.2331559175066,
+          "y": 63.20728943441513
+        },
+        "width": 64,
+        "height": 86,
+        "selected": false,
+        "id": "b3ox39leuej4p78sr2g4dwfy",
+        "type": "utility",
+        "data": {
+          "description": "Multi-way branching by value. Example: value 'admin' â†’ routes to 'admin' case, 'user' â†’ 'user' case, else â†’ default",
+          "showRunningStatus": true,
+          "_morphing": false,
+          "name": "switch",
+          "label": "Severity Check",
+          "inputs": {
+            "input": {
+              "label": "Input"
+            }
+          },
+          "outputs": {
+            "case-1": {
+              "label": "case-1",
+              "isConnectable": null
+            },
+            "case-2": {
+              "label": "case-2",
+              "isConnectable": null
+            },
+            "default": {
+              "label": "Default",
+              "isConnectable": null
+            },
+            "error": {
+              "label": "Error",
+              "isConnectable": null
+            }
+          },
+          "parameters": {
+            "cases": [],
+            "conditions": [
+              {
+                "outputId": "case-1",
+                "condition": "input.severity == \"HIGH\""
+              },
+              {
+                "outputId": "case-2",
+                "condition": "input.severity == \"MEDIUM\""
+              }
+            ]
+          },
+          "defaultOutput": null
+        },
+        "inputs": null,
+        "outputs": null
+      }
+    ],
+    "connections": [
+      {
+        "type": "directed",
+        "id": "zflh0dx0oe40x4hjhx5d04zo",
+        "data": {
+          "isAnimated": false
+        },
+        "source": "ybs6r4hp8oe5bxh8fkhou5qd",
+        "target": "tuz4df20fox6t0ef76f26lqc",
+        "sourceHandle": "success",
+        "targetHandle": "input"
+      },
+      {
+        "type": "directed",
+        "id": "xgssuavc7flb552h3x1rpmi5",
+        "data": {
+          "isAnimated": false
+        },
+        "source": "ybs6r4hp8oe5bxh8fkhou5qd",
+        "target": "ip78s9d3q3mnmdbsbicy6wto",
+        "sourceHandle": "success",
+        "targetHandle": "input"
+      },
+      {
+        "type": "directed",
+        "id": "uivro0vd9nfklbnfhk7tr0yu",
+        "data": {
+          "isAnimated": false
+        },
+        "source": "tuz4df20fox6t0ef76f26lqc",
+        "target": "p48k5a63ixndqtgrieulg4b3",
+        "sourceHandle": "success",
+        "targetHandle": "input"
+      },
+      {
+        "type": "directed",
+        "id": "bbjs1sno69ze2s8xc9fzquly",
+        "data": {
+          "isAnimated": false
+        },
+        "source": "tuz4df20fox6t0ef76f26lqc",
+        "target": "q8ft2aa5zygmqky0qj6v73lg",
+        "sourceHandle": "success",
+        "targetHandle": "input"
+      },
+      {
+        "type": "directed",
+        "id": "qb0fhcbhhlyr5mv4r91tvhqu",
+        "data": {
+          "isAnimated": false
+        },
+        "source": "q8ft2aa5zygmqky0qj6v73lg",
+        "target": "e3aow96oafvi5ti3pefg82aq",
+        "sourceHandle": "true",
+        "targetHandle": "input"
+      },
+      {
+        "type": "directed",
+        "id": "todf0zbevv8391ip8q4bnbzv",
+        "data": {
+          "isAnimated": false
+        },
+        "source": "q8ft2aa5zygmqky0qj6v73lg",
+        "target": "bvcb7u5x5kir7noyjldu0rxr",
+        "sourceHandle": "false",
+        "targetHandle": "input"
+      },
+      {
+        "type": "directed",
+        "id": "n3r92afu6jw2ny6kehcik7ll",
+        "data": {
+          "isAnimated": false
+        },
+        "source": "slu9rgv0xojepbniduo3gp95",
+        "target": "ybs6r4hp8oe5bxh8fkhou5qd",
+        "sourceHandle": "success",
+        "targetHandle": "input"
+      },
+      {
+        "type": "directed",
+        "id": "gmgfo80ru9d0b9q0lo1ej3hd",
+        "data": {
+          "isAnimated": false
+        },
+        "source": "q8ft2aa5zygmqky0qj6v73lg",
+        "target": "ie34szuutvhlp0fankdvlq8z",
+        "sourceHandle": "true",
+        "targetHandle": "input"
+      },
+      {
+        "type": "directed",
+        "id": "zowm3lxj5jybxmz4put4y3tc",
+        "data": {
+          "isAnimated": false
+        },
+        "source": "va7e3c47ycq6q3wgqhcfwtf6",
+        "target": "qgx2c4lsgwzrwawwhlzi9tq6",
+        "sourceHandle": "success",
+        "targetHandle": "input"
+      },
+      {
+        "type": "directed",
+        "id": "i8zpio8z6z48kew0zbxwcp8g",
+        "data": {
+          "isAnimated": false
+        },
+        "source": "va7e3c47ycq6q3wgqhcfwtf6",
+        "target": "ffirql6wk98sn160igojfnp2",
+        "sourceHandle": "success",
+        "targetHandle": "input"
+      },
+      {
+        "type": "agentConnection",
+        "id": "x3j0odfz153x93dvwng0jwei",
+        "data": {
+          "isAnimated": false
+        },
+        "source": "ymehfu8dhqjdw4f5leodc48g",
+        "target": "ffirql6wk98sn160igojfnp2",
+        "sourceHandle": "llm",
+        "targetHandle": "llm"
+      },
+      {
+        "type": "directed",
+        "id": "u364pov620fbrkgcwmu8qxpa",
+        "data": {
+          "isAnimated": false
+        },
+        "source": "ffirql6wk98sn160igojfnp2",
+        "target": "e4om6yq9an28hsgyjv91okky",
+        "sourceHandle": "success",
+        "targetHandle": "input"
+      },
+      {
+        "type": "directed",
+        "id": "w8u29jhms7i5lp149tvdm059",
+        "data": {
+          "isAnimated": false
+        },
+        "source": "e4om6yq9an28hsgyjv91okky",
+        "target": "kkr2c1mxi7yu2y4yl40cft7l",
+        "sourceHandle": "success",
+        "targetHandle": "input"
+      },
+      {
+        "type": "directed",
+        "id": "nw6fw8t5l5d3xxwykrxob596",
+        "data": {
+          "isAnimated": false
+        },
+        "source": "e4om6yq9an28hsgyjv91okky",
+        "target": "jwi0amdwir5hyzu48d4r2qg3",
+        "sourceHandle": "success",
+        "targetHandle": "input"
+      },
+      {
+        "type": "directed",
+        "id": "wyt3kqrwual4vnh1r7g84849",
+        "data": {
+          "isAnimated": false
+        },
+        "source": "c156x3bg9wxnd3s57dxopep9",
+        "target": "n138u55vjtnp1grwalp41mj6",
+        "sourceHandle": "success",
+        "targetHandle": "input"
+      },
+      {
+        "type": "directed",
+        "id": "uekfgtuvqc3ahsy5jgp2qx0z",
+        "data": {
+          "isAnimated": false
+        },
+        "source": "shf022a1ljqkrzv5pm9aq8f2",
+        "target": "ba32qkmdry07zpqs26u2hc27",
+        "sourceHandle": "success",
+        "targetHandle": "input"
+      },
+      {
+        "type": "directed",
+        "id": "yqkhp838nwo92drwkduig3f4",
+        "data": {
+          "isAnimated": false
+        },
+        "source": "biaqtrwhu2f0jhbdm2nnq70c",
+        "target": "rmruj5ietyx12e2x327zo9d1",
+        "sourceHandle": "success",
+        "targetHandle": "input"
+      },
+      {
+        "type": "directed",
+        "id": "pdqt9k7bbn0lfegki1sm458u",
+        "data": {
+          "isAnimated": false
+        },
+        "source": "biaqtrwhu2f0jhbdm2nnq70c",
+        "target": "re50kyblhou0djt79yaez0lv",
+        "sourceHandle": "success",
+        "targetHandle": "input"
+      },
+      {
+        "type": "directed",
+        "id": "qdc05dm673cz5uxd2i6wk1ug",
+        "data": {
+          "isAnimated": false
+        },
+        "source": "c156x3bg9wxnd3s57dxopep9",
+        "target": "vxqmbfyt34mw1dwzp9swenp3",
+        "sourceHandle": "success",
+        "targetHandle": "input"
+      },
+      {
+        "type": "directed",
+        "id": "m5vsl6ihrj2k0hfyqsuod82f",
+        "data": {
+          "isAnimated": false
+        },
+        "source": "shf022a1ljqkrzv5pm9aq8f2",
+        "target": "dddfoj42p00uy4149knf96wf",
+        "sourceHandle": "success",
+        "targetHandle": "input"
+      },
+      {
+        "type": "directed",
+        "id": "o4hz4jtu25jfxphdto1bls77",
+        "data": {
+          "isAnimated": false
+        },
+        "source": "dddfoj42p00uy4149knf96wf",
+        "target": "biaqtrwhu2f0jhbdm2nnq70c",
+        "sourceHandle": "success",
+        "targetHandle": "input1"
+      },
+      {
+        "type": "directed",
+        "id": "odxxyg9l26j2jfj5yx298oh3",
+        "data": {
+          "isAnimated": false
+        },
+        "source": "vxqmbfyt34mw1dwzp9swenp3",
+        "target": "biaqtrwhu2f0jhbdm2nnq70c",
+        "sourceHandle": "success",
+        "targetHandle": "input2"
+      },
+      {
+        "type": "directed",
+        "id": "n9yo7eafb3ud3lnyujn6f20z",
+        "data": {
+          "isAnimated": false
+        },
+        "source": "re50kyblhou0djt79yaez0lv",
+        "target": "zmlg03qhd6p7md11qn85s0ve",
+        "sourceHandle": "success",
+        "targetHandle": "input"
+      },
+      {
+        "type": "directed",
+        "id": "db56e0sfb48ipw6r6s99pgql",
+        "data": {
+          "isAnimated": false
+        },
+        "source": "cthdazkzjjyy9jcahtbr5g4k",
+        "target": "hekm4sda3gk7ntfb5xsi04z0",
+        "sourceHandle": "success",
+        "targetHandle": "input"
+      },
+      {
+        "type": "directed",
+        "id": "jfzxwmit9il4f8k47r8o91zy",
+        "data": {
+          "isAnimated": false
+        },
+        "source": "cthdazkzjjyy9jcahtbr5g4k",
+        "target": "hjdq8v6a9jp6kvgbx50artxk",
+        "sourceHandle": "success",
+        "targetHandle": "input"
+      },
+      {
+        "type": "directed",
+        "id": "ckw68i3gerno87dcq92wgc9u",
+        "data": {
+          "isAnimated": false
+        },
+        "source": "hjdq8v6a9jp6kvgbx50artxk",
+        "target": "tnzfonq82mjgc6op781o7fdf",
+        "sourceHandle": "success",
+        "targetHandle": "input"
+      },
+      {
+        "type": "directed",
+        "id": "c4t5etxsp0ju2ua6hpdetdo1",
+        "data": {
+          "isAnimated": false
+        },
+        "source": "tnzfonq82mjgc6op781o7fdf",
+        "target": "c0yu0c3s96gq44wfafmiq4zv",
+        "sourceHandle": "true",
+        "targetHandle": "input"
+      },
+      {
+        "type": "directed",
+        "id": "o91arujqxe0drsbprcptcl01",
+        "data": {
+          "isAnimated": false
+        },
+        "source": "c0yu0c3s96gq44wfafmiq4zv",
+        "target": "rs2ggllr09j1rc43m45myxb5",
+        "sourceHandle": "success",
+        "targetHandle": "input"
+      },
+      {
+        "type": "directed",
+        "id": "d4hio9x3i1eruio0fyi86yy3",
+        "data": {
+          "isAnimated": false
+        },
+        "source": "tnzfonq82mjgc6op781o7fdf",
+        "target": "cetmfcw5uupwmxvgb7xz6hhb",
+        "sourceHandle": "false",
+        "targetHandle": "input"
+      },
+      {
+        "type": "directed",
+        "id": "cop6ncyxiz0gvw7fiv1juvs9",
+        "data": {
+          "isAnimated": false
+        },
+        "source": "cetmfcw5uupwmxvgb7xz6hhb",
+        "target": "xzyuxa0gwtjnpu9a43jskpak",
+        "sourceHandle": "success",
+        "targetHandle": "input"
+      },
+      {
+        "type": "directed",
+        "id": "j5jkm35u7ec1qqnejyuvth4g",
+        "data": {
+          "isAnimated": false
+        },
+        "source": "c0yu0c3s96gq44wfafmiq4zv",
+        "target": "e9w4nghpeodo4989spkk5dm9",
+        "sourceHandle": "success",
+        "targetHandle": "input"
+      },
+      {
+        "type": "directed",
+        "id": "tkv5ll6lkxcd5dzmkv4u1znc",
+        "data": {
+          "isAnimated": false
+        },
+        "source": "cthdazkzjjyy9jcahtbr5g4k",
+        "target": "pcedr65lbj5t1hurfi5rbou5",
+        "sourceHandle": "success",
+        "targetHandle": "input"
+      },
+      {
+        "type": "directed",
+        "id": "svqcx65spjhxzytv8fgs339u",
+        "data": {
+          "isAnimated": false
+        },
+        "source": "w6cshtymltaq4b71uw0l1h4k",
+        "target": "jqnjkfv21n5d1bsmntihqkif",
+        "sourceHandle": "success",
+        "targetHandle": "input1"
+      },
+      {
+        "type": "directed",
+        "id": "og0e1kzgrxw2sbck1ew2p6ph",
+        "data": {
+          "isAnimated": false
+        },
+        "source": "pcedr65lbj5t1hurfi5rbou5",
+        "target": "jqnjkfv21n5d1bsmntihqkif",
+        "sourceHandle": "success",
+        "targetHandle": "input2"
+      },
+      {
+        "type": "directed",
+        "id": "pwc5lner14zcl8yj4lxfb4yl",
+        "data": {
+          "isAnimated": false
+        },
+        "source": "re50kyblhou0djt79yaez0lv",
+        "target": "jqnjkfv21n5d1bsmntihqkif",
+        "sourceHandle": "success",
+        "targetHandle": "input3"
+      },
+      {
+        "type": "directed",
+        "id": "bv9nxpqxq3sc195y3y2iip7w",
+        "data": {
+          "isAnimated": false
+        },
+        "source": "tuz4df20fox6t0ef76f26lqc",
+        "target": "w6cshtymltaq4b71uw0l1h4k",
+        "sourceHandle": "success",
+        "targetHandle": "input"
+      },
+      {
+        "type": "directed",
+        "id": "mn8go9los8uehu6u3vr92fnx",
+        "data": {
+          "isAnimated": false
+        },
+        "source": "jqnjkfv21n5d1bsmntihqkif",
+        "target": "ab8g2lax14n7oh5334gvxeuv",
+        "sourceHandle": "success",
+        "targetHandle": "input"
+      },
+      {
+        "type": "directed",
+        "id": "uzn4jbj7mndsxblebwmgsunl",
+        "data": {
+          "isAnimated": false
+        },
+        "source": "ab8g2lax14n7oh5334gvxeuv",
+        "target": "muk4b2is2i2g7bfj40vfvk1v",
+        "sourceHandle": "success",
+        "targetHandle": "input"
+      },
+      {
+        "type": "directed",
+        "id": "xy-edge__e4om6yq9an28hsgyjv91okkysuccess-b3ox39leuej4p78sr2g4dwfyinput",
+        "data": {
+          "isAnimated": false
+        },
+        "source": "e4om6yq9an28hsgyjv91okky",
+        "target": "b3ox39leuej4p78sr2g4dwfy",
+        "sourceHandle": "success",
+        "targetHandle": "input"
+      },
+      {
+        "type": "directed",
+        "id": "xy-edge__b3ox39leuej4p78sr2g4dwfycase-1-xl62zzwed7j5hqnidean6sn9input",
+        "data": {
+          "isAnimated": false
+        },
+        "source": "b3ox39leuej4p78sr2g4dwfy",
+        "target": "xl62zzwed7j5hqnidean6sn9",
+        "sourceHandle": "case-1",
+        "targetHandle": "input"
+      },
+      {
+        "type": "directed",
+        "id": "xy-edge__b3ox39leuej4p78sr2g4dwfycase-1-yvljcm0fev0tly3opw98i3e7input",
+        "data": {
+          "isAnimated": false
+        },
+        "source": "b3ox39leuej4p78sr2g4dwfy",
+        "target": "yvljcm0fev0tly3opw98i3e7",
+        "sourceHandle": "case-1",
+        "targetHandle": "input"
+      },
+      {
+        "type": "directed",
+        "id": "xy-edge__b3ox39leuej4p78sr2g4dwfycase-2-tckgihcu4fq49ysw7fvb2gaqinput",
+        "data": {
+          "isAnimated": false
+        },
+        "source": "b3ox39leuej4p78sr2g4dwfy",
+        "target": "tckgihcu4fq49ysw7fvb2gaq",
+        "sourceHandle": "case-2",
+        "targetHandle": "input"
+      }
+    ],
+    "status": "error",
+    "id": "51cfff41-4fee-4c54-bf4c-ac0c3ad5287f",
+    "createdAt": 1776294322161,
+    "updatedAt": "2026-04-24T18:18:52.647Z"
+  }
+]
+
